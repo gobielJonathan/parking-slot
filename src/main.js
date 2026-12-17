@@ -1,7 +1,7 @@
 import "./styles.css";
 import { mountMap } from "./map.js";
 import { cameraIcon, closeIcon, el, fullIcon, homeIcon, icon, pinIcon, walkIcon } from "./ui.js";
-import { addPlace, compressPhoto, deleteSpot, leaveSpot, loadPlaces, loadSpots, mallCode, requestPersistentStorage, saveSpot, touchPlace } from "./store.js";
+import { addPlace, compressPhoto, deletePlace, deleteSpot, leaveSpot, loadPlaces, loadSpots, mallCode, requestPersistentStorage, saveSpot, touchPlace } from "./store.js";
 import { bestRecent, formatDistance, getFix, mapsUrl, nearestPlace, walkBack, watchFixes } from "./geo.js";
 import { FLOORS, LETTERS, PILLAR_COLORS, codeLabel, dotNode, openViewer, pillarArt } from "./pillar.js";
 
@@ -10,8 +10,6 @@ const state = {
   screen: "home",
   spots: [],
   places: [],
-  addingPlace: false,
-  focusNewPlace: false,
   gps: "idle",
   draft: blankDraft(),
   photoUrl: "",
@@ -441,47 +439,194 @@ function placeChrome() {
       onclick: () => choosePlace({ kind: "mall", placeId: place.id, placeName: place.name }),
     })),
     el("button", {
-      class: "place-chip",
+      class: "place-chip place-chip-action",
       type: "button",
       "data-new-place": "1",
-      onclick: () => {
-        state.addingPlace = !state.addingPlace;
-        state.focusNewPlace = state.addingPlace;
-        render();
-      },
+      onclick: openNewPlace,
     }, [el("span", {}, [el("strong", { text: "+ New place" })])]),
   ];
-  const nodes = [el("div", { class: "place-row", role: "tablist", "aria-label": "Place" }, chips)];
-  if (state.addingPlace) {
-    const input = el("input", {
-      class: "input",
-      type: "text",
-      maxlength: "40",
-      placeholder: "Mall or supermarket name",
-      "aria-label": "Place name",
-      autocomplete: "off",
-    });
-    const form = el("form", { class: "new-place" }, [
-      input,
-      el("button", { class: "btn-add", type: "submit", text: "Add" }),
-    ]);
-    form.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const name = input.value.trim();
-      if (!name) return;
-      try {
-        const { places, result } = await addPlace(name);
-        state.places = places;
-        state.addingPlace = false;
-        Object.assign(state.draft, { kind: "mall", placeId: result.id, placeName: result.name, touched: true });
-      } catch {
-        state.error = "Couldn't save that place.";
-      }
-      render();
-    });
-    nodes.push(form);
+  if (state.places.length) {
+    chips.push(el("button", {
+      class: "place-chip place-chip-action",
+      type: "button",
+      "data-manage-places": "1",
+      "aria-label": "Edit saved places",
+      onclick: openManagePlaces,
+    }, [el("span", {}, [el("strong", { text: "Edit" })])]));
   }
-  return nodes;
+  return [el("div", { class: "place-row", role: "tablist", "aria-label": "Place" }, chips)];
+}
+
+const sheets = [];
+
+function closeTopSheet() {
+  const top = sheets[sheets.length - 1];
+  if (top) top.close();
+}
+
+document.addEventListener("keydown", (event) => {
+  const top = sheets[sheets.length - 1];
+  if (!top) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    top.close();
+    return;
+  }
+  if (event.key !== "Tab") return;
+  const focusable = [...top.panel.querySelectorAll("button:not([disabled]), input, [href]")];
+  if (!focusable.length) return;
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+});
+
+function openSheet({ label, centered = false, role = "dialog", content }) {
+  const restore = document.activeElement;
+  const panel = el("div", { class: "sheet", role, "aria-modal": "true", "aria-label": label }, content);
+  const backdrop = el("div", { class: centered ? "sheet-backdrop is-center" : "sheet-backdrop" }, [panel]);
+  const entry = {
+    panel,
+    close: () => {
+      const at = sheets.indexOf(entry);
+      if (at < 0) return;
+      sheets.splice(at, 1);
+      backdrop.remove();
+      if (!sheets.length) document.body.classList.remove("sheet-open");
+      if (restore?.isConnected) restore.focus?.();
+    },
+  };
+  backdrop.addEventListener("pointerdown", (event) => {
+    if (event.target === backdrop) entry.close();
+  });
+  sheets.push(entry);
+  document.body.append(backdrop);
+  document.body.classList.add("sheet-open");
+  return entry;
+}
+
+function openNewPlace() {
+  const input = el("input", {
+    class: "input",
+    id: "place-name",
+    type: "text",
+    maxlength: "40",
+    placeholder: "e.g. Grand Indonesia",
+    autocomplete: "off",
+    autocapitalize: "words",
+    enterkeyhint: "done",
+    "aria-label": "Place name",
+  });
+  const hint = el("p", { class: "sheet-hint", role: "status" });
+  const add = el("button", { class: "sheet-btn sheet-primary", type: "submit", text: "Add", disabled: "" });
+  add.disabled = true;
+  const cancel = el("button", { class: "sheet-btn", type: "button", text: "Cancel", onclick: () => entry.close() });
+  const form = el("form", { class: "new-place" }, [
+    el("label", { class: "label", for: "place-name", text: "Place name" }),
+    input,
+    hint,
+    el("div", { class: "sheet-actions" }, [cancel, add]),
+  ]);
+  const entry = openSheet({
+    label: "New place",
+    centered: true,
+    content: [el("h2", { class: "sheet-title", text: "New place" }), form],
+  });
+  const normalize = () => input.value.trim().replace(/\s+/g, " ");
+  input.addEventListener("input", () => {
+    const name = normalize();
+    add.disabled = !name;
+    const dupe = state.places.find((place) => place.name.toLowerCase() === name.toLowerCase());
+    hint.textContent = name && dupe ? "Already saved. Adding selects it." : "";
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const name = normalize();
+    if (!name || add.disabled) return;
+    add.disabled = true;
+    try {
+      const { places, result } = await addPlace(name);
+      state.places = places;
+      Object.assign(state.draft, { kind: "mall", placeId: result.id, placeName: result.name, touched: true });
+      entry.close();
+      render();
+    } catch {
+      hint.textContent = "Couldn't save that place. Try again.";
+      add.disabled = false;
+    }
+  });
+  input.focus();
+}
+
+function openManagePlaces() {
+  const list = el("ul", { class: "place-list" });
+  const empty = el("p", { class: "sheet-hint", text: "No saved places yet." });
+  const paint = () => {
+    list.replaceChildren(...state.places.map((place) => el("li", { class: "place-item" }, [
+      el("span", { class: "place-ico", "aria-hidden": "true" }, [pinIcon(20)]),
+      el("span", { class: "place-name", text: place.name }),
+      el("button", {
+        class: "card-delete place-remove",
+        type: "button",
+        text: "Delete",
+        "aria-label": `Delete ${place.name}`,
+        onclick: () => confirmDeletePlace(place, paint),
+      }),
+    ])));
+    empty.hidden = state.places.length > 0;
+  };
+  paint();
+  const entry = openSheet({
+    label: "Saved places",
+    content: [
+      el("div", { class: "sheet-head" }, [
+        el("h2", { class: "sheet-title", text: "Saved places" }),
+        el("button", { class: "icon-btn sheet-x", type: "button", "aria-label": "Close", onclick: () => entry.close() }, [closeIcon()]),
+      ]),
+      el("p", { class: "sheet-note", text: "Apartment is always available. Deleting a place never removes spots in your history." }),
+      list,
+      empty,
+    ],
+  });
+  entry.panel.querySelector(".sheet-x").focus();
+}
+
+function confirmDeletePlace(place, repaint) {
+  const remove = el("button", { class: "sheet-btn sheet-danger", type: "button", text: "Delete" });
+  const cancel = el("button", { class: "sheet-btn", type: "button", text: "Cancel", onclick: () => entry.close() });
+  const entry = openSheet({
+    label: `Delete ${place.name}?`,
+    centered: true,
+    role: "alertdialog",
+    content: [
+      el("h2", { class: "sheet-title", text: `Delete ${place.name}?` }),
+      el("p", { class: "sheet-note", text: "It leaves your saved places. Spots already in history keep their place name." }),
+      el("div", { class: "sheet-actions" }, [cancel, remove]),
+    ],
+  });
+  remove.addEventListener("click", async () => {
+    remove.disabled = true;
+    try {
+      state.places = (await deletePlace(place.id)).places;
+    } catch {
+      remove.disabled = false;
+      return;
+    }
+    const draft = state.draft;
+    if (draft.placeId === place.id) {
+      Object.assign(draft, { kind: "apartment", placeId: "apartment", placeName: "Apartment" });
+    }
+    if (draft.nearbyId === place.id) draft.nearbyId = "";
+    entry.close();
+    repaint();
+    if (state.screen === "save") render();
+  });
+  cancel.focus();
 }
 
 function renderSave() {
@@ -707,7 +852,6 @@ function go(screen) {
     if (state.photoUrl) URL.revokeObjectURL(state.photoUrl);
     state.photoUrl = "";
     state.error = "";
-    state.addingPlace = false;
   }
   state.screen = screen;
   render();
@@ -724,10 +868,6 @@ function render() {
   else view = renderEmpty();
   app.replaceChildren(view);
   syncWatch();
-  if (state.focusNewPlace) {
-    state.focusNewPlace = false;
-    app.querySelector(".new-place input")?.focus();
-  }
   const host = view.querySelector(".map");
   if (!host) return;
   const mode = host.closest(".stage")?.dataset.map || "focus";

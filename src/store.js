@@ -221,9 +221,11 @@ function writePlaces(build) {
     const request = store.getAll();
     request.onsuccess = () => {
       const all = request.result;
-      const { puts, result } = build(all);
+      const { puts = [], deletes = [], result } = build(all);
+      for (const id of deletes) store.delete(id);
       for (const place of puts) store.put(place);
       const merged = new Map(all.map((place) => [place.id, place]));
+      for (const id of deletes) merged.delete(id);
       for (const place of puts) merged.set(place.id, place);
       const sorted = [...merged.values()].sort((x, y) => y.lastUsedAt.localeCompare(x.lastUsedAt));
       for (const old of sorted.slice(PLACE_LIMIT)) store.delete(old.id);
@@ -247,6 +249,10 @@ export function addPlace(name) {
       : { id: crypto.randomUUID(), name: clean, geo: null, lastUsedAt: new Date().toISOString() };
     return { puts: [place], result: place };
   });
+}
+
+export function deletePlace(id) {
+  return writePlaces(() => ({ deletes: [id], result: id }));
 }
 
 export function touchPlace(id, geo) {
