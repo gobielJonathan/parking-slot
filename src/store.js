@@ -1,7 +1,9 @@
 const DB_NAME = "parked";
 const STORE = "spots";
 const HISTORY_LIMIT = 20;
-const DB_VERSION = 2;
+const PLACES = "places";
+const DB_VERSION = 3;
+const PLACE_LIMIT = 12;
 
 function openRequest() {
   return new Promise((resolve, reject) => {
@@ -12,6 +14,7 @@ function openRequest() {
         ? request.transaction.objectStore(STORE)
         : db.createObjectStore(STORE, { keyPath: "id" });
       if (request.oldVersion > 0 && request.oldVersion < 2) purgeDeleted(store);
+      if (!db.objectStoreNames.contains(PLACES)) db.createObjectStore(PLACES, { keyPath: "id" });
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
@@ -52,9 +55,14 @@ async function withStore(mode, run) {
   }
 }
 
+function normalizeSpot(spot) {
+  return { kind: "apartment", place: "Apartment", placeId: "apartment", ...spot };
+}
+
 function visibleSpots(spots) {
   return spots
     .filter((spot) => !spot.deleted)
+    .map(normalizeSpot)
     .sort((a, b) => Number(b.current) - Number(a.current) || b.savedAt.localeCompare(a.savedAt));
 }
 
@@ -125,19 +133,32 @@ function change(build) {
   }));
 }
 
-export function saveSpot({ zone, slot, note, photo }) {
+export function saveSpot(draft) {
   const now = new Date().toISOString();
-  const spot = {
+  const base = {
     id: crypto.randomUUID(),
-    zone,
-    slot,
-    note: note.trim().slice(0, 240),
-    photo: photo || null,
+    note: (draft.note || "").trim().slice(0, 240),
+    photo: draft.photo || null,
     savedAt: now,
     leftAt: null,
     current: true,
     deleted: false,
   };
+  const spot = draft.kind === "mall"
+    ? {
+      ...base,
+      kind: "mall",
+      placeId: draft.placeId,
+      place: draft.placeName,
+      floor: draft.floor,
+      letter: draft.letter || "",
+      number: draft.number || "",
+      code: mallCode(draft),
+      color: draft.color || "",
+      gate: (draft.gate || "").trim().slice(0, 60),
+      geo: draft.geo || null,
+    }
+    : { ...base, kind: "apartment", placeId: "apartment", place: "Apartment", zone: draft.zone, slot: draft.slot };
   return change((spots) => {
     const puts = [spot];
     const next = spots.map((item) => {
@@ -168,6 +189,72 @@ export function deleteSpot(id) {
   return change((spots) => {
     const next = spots.filter((spot) => spot.id !== id);
     return { puts: [], deletes: [id, ...excessIds(next)] };
+  });
+}
+
+export function mallCode(draft) {
+  const letter = (draft.letter || "").trim();
+  const number = String(draft.number || "").trim();
+  if (letter && number) return `${letter}-${number}`;
+  return letter || number;
+}
+
+function readPlaces() {
+  return openRequest().then((db) => new Promise((resolve, reject) => {
+    const request = db.transaction(PLACES, "readonly").objectStore(PLACES).getAll();
+    request.onsuccess = () => {
+      db.close();
+      resolve(request.result.sort((x, y) => y.lastUsedAt.localeCompare(x.lastUsedAt)));
+    };
+    request.onerror = () => reject(request.error);
+  }));
+}
+
+export function loadPlaces() {
+  return readPlaces().catch(() => []);
+}
+
+function writePlaces(build) {
+  return openRequest().then((db) => new Promise((resolve, reject) => {
+    const transaction = db.transaction(PLACES, "readwrite");
+    const store = transaction.objectStore(PLACES);
+    const request = store.getAll();
+    request.onsuccess = () => {
+      const all = request.result;
+      const { puts, result } = build(all);
+      for (const place of puts) store.put(place);
+      const merged = new Map(all.map((place) => [place.id, place]));
+      for (const place of puts) merged.set(place.id, place);
+      const sorted = [...merged.values()].sort((x, y) => y.lastUsedAt.localeCompare(x.lastUsedAt));
+      for (const old of sorted.slice(PLACE_LIMIT)) store.delete(old.id);
+      transaction.oncomplete = () => {
+        db.close();
+        resolve({ places: sorted.slice(0, PLACE_LIMIT), result });
+      };
+    };
+    request.onerror = () => reject(request.error);
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error);
+  }));
+}
+
+export function addPlace(name) {
+  const clean = name.trim().replace(/\s+/g, " ").slice(0, 40);
+  return writePlaces((all) => {
+    const existing = all.find((place) => place.name.toLowerCase() === clean.toLowerCase());
+    const place = existing
+      ? { ...existing, lastUsedAt: new Date().toISOString() }
+      : { id: crypto.randomUUID(), name: clean, geo: null, lastUsedAt: new Date().toISOString() };
+    return { puts: [place], result: place };
+  });
+}
+
+export function touchPlace(id, geo) {
+  return writePlaces((all) => {
+    const existing = all.find((place) => place.id === id);
+    if (!existing) return { puts: [], result: null };
+    const place = { ...existing, geo: geo || existing.geo || null, lastUsedAt: new Date().toISOString() };
+    return { puts: [place], result: place };
   });
 }
 

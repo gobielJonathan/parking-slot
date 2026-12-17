@@ -1,44 +1,47 @@
 import "./styles.css";
 import { mountMap } from "./map.js";
-import { compressPhoto, deleteSpot, leaveSpot, loadSpots, requestPersistentStorage, saveSpot } from "./store.js";
+import { cameraIcon, closeIcon, el, fullIcon, homeIcon, icon, pinIcon, walkIcon } from "./ui.js";
+import { addPlace, compressPhoto, deleteSpot, leaveSpot, loadPlaces, loadSpots, mallCode, requestPersistentStorage, saveSpot, touchPlace } from "./store.js";
+import { bestRecent, formatDistance, getFix, mapsUrl, nearestPlace, walkBack, watchFixes } from "./geo.js";
+import { FLOORS, LETTERS, PILLAR_COLORS, codeLabel, dotNode, openViewer, pillarArt } from "./pillar.js";
 
 const app = document.querySelector("#app");
 const state = {
   screen: "home",
   spots: [],
+  places: [],
+  addingPlace: false,
+  focusNewPlace: false,
+  gps: "idle",
   draft: blankDraft(),
   photoUrl: "",
   error: "",
 };
 
 function blankDraft() {
-  return { stallId: "", zone: "", slot: 0, note: "", photo: null };
+  return {
+    kind: "apartment",
+    placeId: "apartment",
+    placeName: "Apartment",
+    nearbyId: "",
+    touched: false,
+    stallId: "",
+    zone: "",
+    slot: 0,
+    floor: "",
+    letter: "",
+    number: "",
+    color: "",
+    gate: "",
+    note: "",
+    photo: null,
+    fixes: [],
+    geo: null,
+  };
 }
 
 function currentSpot() {
   return state.spots.find((spot) => spot.current) || null;
-}
-
-function el(tag, attrs = {}, children = []) {
-  const node = document.createElement(tag);
-  for (const [key, value] of Object.entries(attrs)) {
-    if (key === "class") node.className = value;
-    else if (key === "text") node.textContent = value;
-    else if (key.startsWith("on") && typeof value === "function") node.addEventListener(key.slice(2).toLowerCase(), value);
-    else if (value != null && value !== false) node.setAttribute(key, String(value));
-  }
-  for (const child of children) node.append(child);
-  return node;
-}
-
-function icon(path) {
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", "0 0 22 22");
-  svg.setAttribute("width", "22");
-  svg.setAttribute("height", "22");
-  svg.setAttribute("aria-hidden", "true");
-  svg.innerHTML = path;
-  return svg;
 }
 
 const backIcon = () => icon(`<path d="M13.5 5.5 L7.5 11 L13.5 16.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`);
@@ -48,22 +51,6 @@ const clockIcon = () => {
   svg.setAttribute("height", "16");
   return svg;
 };
-const cameraIcon = (size) => {
-  const svg = icon(`<path d="M3.2 7.2 H6.2 L7.6 5 H14.4 L15.8 7.2 H18.8 a1.6 1.6 0 0 1 1.6 1.6 V16.4 a1.6 1.6 0 0 1 -1.6 1.6 H3.2 a1.6 1.6 0 0 1 -1.6 -1.6 V8.8 a1.6 1.6 0 0 1 1.6 -1.6 Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="11" cy="12.2" r="2.7" fill="none" stroke="currentColor" stroke-width="1.6"/>`);
-  svg.setAttribute("width", String(size));
-  svg.setAttribute("height", String(size));
-  return svg;
-};
-const closeIcon = () => {
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("width", "12");
-  svg.setAttribute("height", "12");
-  svg.setAttribute("viewBox", "0 0 12 12");
-  svg.setAttribute("aria-hidden", "true");
-  svg.innerHTML = `<path d="M2.4 2.4 L9.6 9.6 M9.6 2.4 L2.4 9.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>`;
-  return svg;
-};
-
 function header(title, onBack, trailing) {
   return el("header", { class: "nav" }, [
     el("button", { class: "icon-btn", type: "button", "aria-label": "Back", onclick: onBack }, [backIcon()]),
@@ -176,7 +163,7 @@ function renderEmpty() {
   ]);
 }
 
-function renderHome(spot) {
+function renderApartmentHome(spot) {
   const photo = spot.photo ? el("div", { class: "photo" }, [
     el("img", { src: blobUrl(spot.id, spot.photo), alt: `Photo of stall ${spot.zone}${spot.slot}` }),
   ]) : null;
@@ -209,7 +196,7 @@ function renderHome(spot) {
   ]);
 }
 
-function photoBlock() {
+function photoBlock(withLabel = true) {
   const block = el("div", { class: "field" });
   const input = el("input", {
     class: "file-input",
@@ -233,7 +220,8 @@ function photoBlock() {
       render();
     }
   });
-  block.append(el("span", { class: "label", text: "Photo" }), input);
+  if (withLabel) block.append(el("span", { class: "label", text: "Photo" }));
+  block.append(input);
   paintPhoto(block);
   return block;
 }
@@ -262,7 +250,7 @@ function paintPhoto(block) {
   block.append(frame);
 }
 
-function renderSave() {
+function renderApartmentSave() {
   const chosen = Boolean(state.draft.stallId);
   const code = el("p", { class: chosen ? "pick-code" : "pick-code is-empty", "data-code": "1", text: chosen ? state.draft.stallId : "—" });
   const where = el("p", {
@@ -281,6 +269,7 @@ function renderSave() {
   });
   note.addEventListener("input", () => {
     state.draft.note = note.value;
+    state.draft.touched = true;
   });
   const save = el("button", {
     class: "btn btn-primary",
@@ -292,6 +281,7 @@ function renderSave() {
   if (!chosen) save.disabled = true;
   const screen = el("main", { class: "screen save-screen" }, [
     header("Save spot", () => go("home")),
+    ...placeChrome(),
     el("div", { class: "scroll" }, [
       stage("pick"),
       el("p", { class: "gesture", text: "Drag to pan · pinch to zoom · tap a slot" }),
@@ -308,6 +298,7 @@ function renderSave() {
     el("div", { class: "dock" }, [save]),
   ]);
   screen._onPick = (stall) => {
+    state.draft.touched = true;
     state.draft.stallId = stall.id;
     state.draft.zone = stall.zone;
     state.draft.slot = stall.n;
@@ -320,13 +311,350 @@ function renderSave() {
 }
 
 async function onSave() {
-  if (!state.draft.stallId) return;
-  state.spots = await saveSpot(state.draft);
+  const draft = state.draft;
+  if (draft.kind === "mall") {
+    if (!mallReady(draft)) return;
+    draft.geo = bestRecent(draft.fixes);
+  } else if (!draft.stallId) {
+    return;
+  }
+  state.spots = await saveSpot(draft);
+  if (draft.kind === "mall") {
+    try {
+      state.places = (await touchPlace(draft.placeId, draft.geo)).places;
+    } catch {
+      /* The spot is saved. The place list refreshes on the next launch. */
+    }
+  }
   state.draft = blankDraft();
   if (state.photoUrl) URL.revokeObjectURL(state.photoUrl);
   state.photoUrl = "";
   state.error = "";
   go("home");
+}
+
+function renderHome(spot) {
+  return spot.kind === "mall" ? renderMallHome(spot) : renderApartmentHome(spot);
+}
+
+let walkToken = 0;
+
+function walkLink(saved, info) {
+  return el("a", {
+    class: "btn btn-walk",
+    href: mapsUrl(saved),
+    target: "_blank",
+    rel: "noopener noreferrer",
+    "data-walk": "1",
+  }, [
+    walkIcon(),
+    el("span", {}, [
+      el("strong", { text: "Walk back to car park" }),
+      el("small", { text: `${formatDistance(info.distance)} · ${info.minutes} min walk` }),
+    ]),
+  ]);
+}
+
+function renderMallHome(spot) {
+  const url = blobUrl(spot.id, spot.photo);
+  const media = el("button", {
+    class: "spot-photo",
+    type: "button",
+    "data-viewer": "1",
+    "aria-label": "Tap to view the photo full screen",
+    onclick: () => openViewer({ spot, photoUrl: url }),
+  }, [
+    url ? el("img", { src: url, alt: `Photo of ${codeLabel(spot)}` }) : pillarArt(spot),
+    el("span", { class: "photo-hint" }, [fullIcon(), "Tap to view full screen"]),
+  ]);
+  const note = spot.note
+    ? el("div", { class: "note" }, [el("span", { class: "label", text: "Note" }), el("p", { text: spot.note })])
+    : null;
+  const gateLine = [spot.gate, spot.geo ? "Location saved at entrance" : ""].filter(Boolean).join(" · ");
+  const stack = el("div", { class: "dock-stack" }, [
+    el("button", {
+      class: "btn btn-leave",
+      type: "button",
+      text: "I've left",
+      onclick: async () => {
+        state.spots = await leaveSpot(spot.id);
+        go("home");
+      },
+    }),
+  ]);
+  if (spot.geo) {
+    const token = ++walkToken;
+    getFix({ timeout: 8000 }).then((fix) => {
+      if (token !== walkToken || !stack.isConnected) return;
+      const info = walkBack(spot.geo, fix);
+      if (!info) return;
+      stack.prepend(walkLink(spot.geo, info), el("p", { class: "walk-caption", text: "Opens Maps to the saved entrance" }));
+    });
+  }
+  return el("main", { class: "screen" }, [
+    brandBar(),
+    el("div", { class: "scroll mall-home" }, [
+      el("p", { class: "kicker place-kicker" }, [pinIcon(14), spot.place]),
+      el("h1", { class: "level mall-code", "data-code": "1" }, [dotNode(spot.color), codeLabel(spot)]),
+      media,
+      el("p", { class: "when" }, [clockIcon(), ` ${parkedAgo(spot.savedAt)}`]),
+      note,
+      gateLine ? el("p", { class: "gate-line", text: gateLine }) : null,
+    ].filter(Boolean)),
+    el("div", { class: "dock" }, [stack]),
+  ]);
+}
+
+function mallReady(draft) {
+  return Boolean(draft.floor && mallCode(draft));
+}
+
+function placeChip(label, { on, onclick, lead, small }) {
+  const copy = el("span", {}, [el("strong", { text: label })]);
+  if (small) copy.append(el("small", { text: small }));
+  return el("button", {
+    class: on ? "place-chip is-on" : "place-chip",
+    type: "button",
+    role: "tab",
+    "aria-selected": on ? "true" : "false",
+    onclick,
+  }, lead ? [lead, copy] : [copy]);
+}
+
+function choosePlace(patch) {
+  Object.assign(state.draft, patch, { touched: true });
+  render();
+}
+
+function placeChrome() {
+  const draft = state.draft;
+  const chips = [
+    placeChip("Apartment", {
+      on: draft.kind === "apartment",
+      lead: homeIcon(18),
+      onclick: () => choosePlace({ kind: "apartment", placeId: "apartment", placeName: "Apartment" }),
+    }),
+    ...state.places.slice(0, 8).map((place) => placeChip(place.name, {
+      on: draft.kind === "mall" && draft.placeId === place.id,
+      lead: pinIcon(18),
+      small: place.id === draft.nearbyId ? "Nearby" : "",
+      onclick: () => choosePlace({ kind: "mall", placeId: place.id, placeName: place.name }),
+    })),
+    el("button", {
+      class: "place-chip",
+      type: "button",
+      "data-new-place": "1",
+      onclick: () => {
+        state.addingPlace = !state.addingPlace;
+        state.focusNewPlace = state.addingPlace;
+        render();
+      },
+    }, [el("span", {}, [el("strong", { text: "+ New place" })])]),
+  ];
+  const nodes = [el("div", { class: "place-row", role: "tablist", "aria-label": "Place" }, chips)];
+  if (state.addingPlace) {
+    const input = el("input", {
+      class: "input",
+      type: "text",
+      maxlength: "40",
+      placeholder: "Mall or supermarket name",
+      "aria-label": "Place name",
+      autocomplete: "off",
+    });
+    const form = el("form", { class: "new-place" }, [
+      input,
+      el("button", { class: "btn-add", type: "submit", text: "Add" }),
+    ]);
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const name = input.value.trim();
+      if (!name) return;
+      try {
+        const { places, result } = await addPlace(name);
+        state.places = places;
+        state.addingPlace = false;
+        Object.assign(state.draft, { kind: "mall", placeId: result.id, placeName: result.name, touched: true });
+      } catch {
+        state.error = "Couldn't save that place.";
+      }
+      render();
+    });
+    nodes.push(form);
+  }
+  return nodes;
+}
+
+function renderSave() {
+  return state.draft.kind === "mall" ? renderMallSave() : renderApartmentSave();
+}
+
+function toggleOne(buttons, active) {
+  for (const [value, button] of buttons) {
+    button.classList.toggle("is-on", value === active);
+    button.setAttribute("aria-pressed", value === active ? "true" : "false");
+  }
+}
+
+function renderMallSave() {
+  const draft = state.draft;
+  const save = el("button", { class: "btn btn-primary", type: "button", text: "Save my spot", onclick: onSave });
+  const codeField = el("div", { class: "code-field", "data-code": "1", "aria-label": "Pillar or zone code" });
+  const refresh = () => {
+    const code = mallCode(draft);
+    codeField.textContent = code || "Zone code";
+    codeField.classList.toggle("is-empty", !code);
+    save.disabled = !mallReady(draft);
+  };
+
+  const floorButtons = FLOORS.map((floor) => [floor, el("button", {
+    class: "floor",
+    type: "button",
+    "data-floor": floor,
+    text: floor,
+    onclick: () => {
+      draft.floor = floor;
+      toggleOne(floorButtons, floor);
+      refresh();
+    },
+  })]);
+  const letterButtons = LETTERS.map((letter) => [letter, el("button", {
+    class: "key",
+    type: "button",
+    "data-letter": letter,
+    text: letter,
+    onclick: () => {
+      draft.letter = draft.letter === letter ? "" : letter;
+      toggleOne(letterButtons, draft.letter);
+      refresh();
+    },
+  })]);
+  const colorButtons = PILLAR_COLORS.map((color) => {
+    const button = el("button", {
+      class: "color-chip",
+      type: "button",
+      "data-color": color.id,
+      onclick: () => {
+        draft.color = draft.color === color.id ? "" : color.id;
+        toggleOne(colorButtons, draft.color);
+      },
+    }, [el("span", { class: "swatch", style: `background:${color.hex}` }), color.label]);
+    return [color.id, button];
+  });
+  toggleOne(floorButtons, draft.floor);
+  toggleOne(letterButtons, draft.letter);
+  toggleOne(colorButtons, draft.color);
+
+  const number = el("input", {
+    class: "input number-input",
+    type: "text",
+    inputmode: "numeric",
+    maxlength: "3",
+    placeholder: "No.",
+    "aria-label": "Pillar number",
+    value: draft.number,
+  });
+  number.addEventListener("input", () => {
+    number.value = number.value.replace(/\D/g, "").slice(0, 3);
+    draft.number = number.value;
+    refresh();
+  });
+  const gate = el("input", {
+    class: "input",
+    type: "text",
+    maxlength: "60",
+    placeholder: "Gate 3",
+    "aria-label": "Entry gate",
+    value: draft.gate,
+  });
+  gate.addEventListener("input", () => { draft.gate = gate.value; });
+  const note = el("input", {
+    class: "input",
+    type: "text",
+    maxlength: "240",
+    placeholder: "near the shop you came from",
+    "aria-label": "Note",
+    value: draft.note,
+  });
+  note.addEventListener("input", () => { draft.note = note.value; });
+
+  const gps = el("div", { class: "gps", role: "status", "data-gps": "1" }, [pinIcon(16), el("span", { "data-gps-text": "1" })]);
+
+  const screen = el("main", { class: "screen save-screen mall-save" }, [
+    header("Save spot", () => go("home")),
+    ...placeChrome(),
+    el("div", { class: "mall-scroll" }, [
+      el("div", { class: "spot-grid" }, [
+        el("div", { class: "floors", role: "listbox", "aria-label": "Level" }, floorButtons.map(([, button]) => button)),
+        el("div", { class: "spot-main" }, [
+          el("div", { class: "code-row" }, [codeField, number]),
+          el("div", { class: "letters", "aria-label": "Zone letter" }, letterButtons.map(([, button]) => button)),
+          el("div", { class: "colors", "aria-label": "Zone color" }, colorButtons.map(([, button]) => button)),
+          photoBlock(false),
+          el("div", { class: "field" }, [el("span", { class: "label", text: "Entry gate" }), gate]),
+          el("div", { class: "field" }, [
+            el("div", { class: "label-row" }, [el("span", { class: "label", text: "Note" }), el("span", { class: "hint", text: "Optional" })]),
+            note,
+          ]),
+          state.error ? el("p", { class: "form-error", text: state.error }) : el("span"),
+          gps,
+        ]),
+      ]),
+    ]),
+    el("div", { class: "dock" }, [save]),
+  ]);
+  refresh();
+  updateGps(screen);
+  return screen;
+}
+
+function updateGps(root = app) {
+  const text = root.querySelector("[data-gps-text]");
+  if (!text) return;
+  const best = bestRecent(state.draft.fixes);
+  let label = "Finding your location. Saves fine without it";
+  if (best) label = `Location ready · ±${Math.round(best.accuracy)} m`;
+  else if (state.gps === "off") label = "No location. Saves without GPS";
+  text.textContent = label;
+  root.querySelector(".gps")?.setAttribute("data-state", best ? "fixed" : state.gps);
+}
+
+let stopWatch = null;
+
+function syncWatch() {
+  const want = state.screen === "save" && state.draft.kind === "mall";
+  if (want && !stopWatch) {
+    state.draft.fixes = [];
+    state.gps = "waiting";
+    stopWatch = watchFixes(
+      (fix) => {
+        state.draft.fixes = [...state.draft.fixes, fix].slice(-60);
+        state.gps = "fixed";
+        updateGps();
+      },
+      () => {
+        state.gps = "off";
+        updateGps();
+      },
+    );
+  } else if (!want && stopWatch) {
+    stopWatch();
+    stopWatch = null;
+    state.gps = "idle";
+  }
+}
+
+let defaultToken = 0;
+
+async function pickDefaultPlace() {
+  if (!state.places.length) return;
+  const token = ++defaultToken;
+  const fix = await getFix({ timeout: 6000, maximumAge: 5000 });
+  const draft = state.draft;
+  if (token !== defaultToken || state.screen !== "save" || draft.touched || draft.stallId || draft.note) return;
+  const near = nearestPlace(state.places, fix);
+  if (!near) return;
+  Object.assign(draft, { kind: "mall", placeId: near.id, placeName: near.name, nearbyId: near.id });
+  render();
 }
 
 function renderPlan() {
@@ -337,28 +665,34 @@ function renderPlan() {
   ]);
 }
 
+function historyTitle(spot) {
+  if (spot.kind === "mall") return [spot.place, spot.floor, spot.code].filter(Boolean).join(" · ");
+  return `Apartment · ${spot.zone}${spot.slot}`;
+}
+
 function renderHistory() {
   const cards = state.spots.map((spot) => {
-    const row = el("div", { class: "card-row" }, [
-      el("p", { class: "card-time", text: historyWhen(spot.savedAt) }),
+    const title = historyTitle(spot);
+    const lead = el("div", { class: "place-ico", "aria-hidden": spot.photo ? null : "true" });
+    if (spot.photo) lead.append(el("img", { class: "place-thumb", src: blobUrl(spot.id, spot.photo), alt: `Photo of ${title}` }));
+    else lead.append(spot.kind === "mall" ? pinIcon(20) : homeIcon(20));
+    return el("article", { class: "card place-card" }, [
+      lead,
+      el("div", { class: "place-copy" }, [
+        el("h2", {}, [title, spot.current ? el("span", { class: "badge", text: "Now" }) : el("span")]),
+        el("p", { class: "card-time", text: historyWhen(spot.savedAt) }),
+        spot.note ? el("p", { class: "card-note", text: spot.note }) : el("span"),
+      ]),
       el("button", {
         class: "card-delete",
         type: "button",
         text: "Delete",
-        "aria-label": `Delete ${spot.zone}${spot.slot}`,
+        "aria-label": `Delete ${title}`,
         onclick: async () => {
           state.spots = await deleteSpot(spot.id);
           render();
         },
       }),
-    ]);
-    return el("article", { class: "card" }, [
-      el("div", { class: "card-top" }, [
-        el("h2", { text: `${spot.zone}${spot.slot}` }),
-        spot.current ? el("span", { class: "badge", text: "Now" }) : el("span"),
-      ]),
-      spot.note ? el("p", { class: "card-note", text: spot.note }) : el("span"),
-      row,
     ]);
   });
   return el("main", { class: "screen" }, [
@@ -373,9 +707,11 @@ function go(screen) {
     if (state.photoUrl) URL.revokeObjectURL(state.photoUrl);
     state.photoUrl = "";
     state.error = "";
+    state.addingPlace = false;
   }
   state.screen = screen;
   render();
+  if (screen === "save") pickDefaultPlace();
 }
 
 function render() {
@@ -387,12 +723,19 @@ function render() {
   else if (spot) view = renderHome(spot);
   else view = renderEmpty();
   app.replaceChildren(view);
+  syncWatch();
+  if (state.focusNewPlace) {
+    state.focusNewPlace = false;
+    app.querySelector(".new-place input")?.focus();
+  }
   const host = view.querySelector(".map");
   if (!host) return;
   const mode = host.closest(".stage")?.dataset.map || "focus";
-  const latest = state.spots.find((item) => item.current) || state.spots[0];
+  const apartments = state.spots.filter((item) => item.kind === "apartment");
+  const latest = apartments.find((item) => item.current) || apartments[0];
   const remembered = latest ? `${latest.zone}${latest.slot}` : null;
-  const selectedId = mode === "pick" ? state.draft.stallId || null : spot ? `${spot.zone}${spot.slot}` : null;
+  const shown = spot && spot.kind === "apartment" ? spot : null;
+  const selectedId = mode === "pick" ? state.draft.stallId || null : shown ? `${shown.zone}${shown.slot}` : null;
   mountMap(host, {
     mode,
     selectedId,
@@ -449,6 +792,7 @@ async function boot() {
   mountOfflineChip();
   registerWorker();
   state.spots = await loadSpots();
+  state.places = await loadPlaces();
   render();
 }
 
