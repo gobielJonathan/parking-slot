@@ -2,7 +2,7 @@
 // West wall: Zone A is 10 stalls (11 divider strokes) opening east, then a gap,
 // then Zone E is 11 stalls (12 strokes). Zone B is 5 stalls (6 strokes) opening
 // west across the lane; its back line stops just above the cross wall.
-// Below that wall, Zones C and D are 6 rows with 7 slots on each side of the aisle.
+// Below that wall, Zones C and D are 6 rows with 11 slots on each side of the aisle.
 
 const NS = "http://www.w3.org/2000/svg";
 
@@ -11,7 +11,7 @@ const A_COUNT = 10;
 const B_COUNT = 5;
 const E_COUNT = 11;
 const ROWS = 6;
-const PER_SIDE = 7;
+const PER_SIDE = 11;
 const LD = 34;
 const LANE = 20;
 const SW = 22;

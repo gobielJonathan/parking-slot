@@ -2,23 +2,51 @@ const DB_NAME = "parked";
 const STORE = "spots";
 const HISTORY_LIMIT = 20;
 const PLACES = "places";
-const DB_VERSION = 3;
+const DB_VERSION = 4;
+// Apartment zones C and D used 7 slots per side; they now have 11. Slot numbers
+// run row by row, so an old number maps to the same physical bay: same row,
+// same position.
+const OLD_PER_SIDE = 7;
+const NEW_PER_SIDE = 11;
 const PLACE_LIMIT = 12;
 
 function openRequest() {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
-    request.onupgradeneeded = () => {
+    request.onupgradeneeded = (event) => {
+      const from = event.oldVersion;
       const db = request.result;
       const store = db.objectStoreNames.contains(STORE)
         ? request.transaction.objectStore(STORE)
         : db.createObjectStore(STORE, { keyPath: "id" });
-      if (request.oldVersion > 0 && request.oldVersion < 2) purgeDeleted(store);
+      if (from > 0 && from < 2) purgeDeleted(store);
+      if (from > 0 && from < 4) remapMainZones(store);
       if (!db.objectStoreNames.contains(PLACES)) db.createObjectStore(PLACES, { keyPath: "id" });
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
+}
+
+export function remapSlot(slot) {
+  const n = Number(slot);
+  if (!Number.isInteger(n) || n < 1) return slot;
+  const row = Math.floor((n - 1) / OLD_PER_SIDE);
+  return row * NEW_PER_SIDE + ((n - 1) % OLD_PER_SIDE) + 1;
+}
+
+function remapMainZones(store) {
+  const cursorRequest = store.openCursor();
+  cursorRequest.onsuccess = () => {
+    const cursor = cursorRequest.result;
+    if (!cursor) return;
+    const spot = cursor.value;
+    const isApartment = spot && (spot.kind === undefined || spot.kind === "apartment");
+    if (isApartment && (spot.zone === "C" || spot.zone === "D")) {
+      cursor.update({ ...spot, slot: remapSlot(spot.slot) });
+    }
+    cursor.continue();
+  };
 }
 
 function purgeDeleted(store) {
