@@ -42,6 +42,14 @@ const RIGHT = D_X + SIDE;
 const MAIN_BOTTOM = MAIN_TOP + ROWS * SD + (ROWS - 1) * ROW_LANE;
 const AISLE_X = MAIN_X + SIDE + AISLE / 2;
 
+// The garden is the front of the lot: past the driving lane below the last row.
+const GARDEN_GAP = 34;
+const GARDEN_H = 46;
+const GARDEN_X = MAIN_X - 8;
+const GARDEN_W = RIGHT - MAIN_X + 16;
+const GARDEN_TOP = MAIN_BOTTOM + GARDEN_GAP;
+const GARDEN_BOTTOM = GARDEN_TOP + GARDEN_H;
+
 const FALLBACK_ID = "C14";
 
 function svgEl(name, attrs, parent) {
@@ -190,6 +198,21 @@ export function mountMap(host, { mode = "focus", selectedId = null, centerId = n
     .aisle { stroke: #d5cec0; stroke-width: 2.4; fill: none; pointer-events: none; }
     .back { stroke: #d9d3c6; stroke-width: 2.2; fill: none; pointer-events: none; }
     .floor { fill: #161c19; stroke: none; pointer-events: none; }
+    .lane { stroke: #6f6a5f; stroke-width: 1.6; stroke-dasharray: 8 6; fill: none; pointer-events: none; }
+    .garden { fill: #1f4a2c; stroke: #3f8a52; stroke-width: 1.6; pointer-events: none; }
+    .tree { fill: #3f9a58; pointer-events: none; }
+    .tree-hi { fill: #5fc07a; pointer-events: none; }
+    .bush { fill: #2f7a45; pointer-events: none; }
+    .garden-label {
+      fill: #d9f2d2;
+      font-family: Outfit, sans-serif;
+      font-weight: 700;
+      font-size: 13px;
+      letter-spacing: 0.08em;
+      text-anchor: middle;
+      dominant-baseline: central;
+      pointer-events: none;
+    }
     .zone {
       fill: #f0b429;
       font-family: Outfit, sans-serif;
@@ -239,6 +262,23 @@ export function mountMap(host, { mode = "focus", selectedId = null, centerId = n
   svgEl("line", { class: "back", x1: LEFT_X, y1: A_TOP, x2: LEFT_X, y2: A_BOTTOM }, svg);
   svgEl("line", { class: "back", x1: LEFT_X, y1: E_TOP, x2: LEFT_X, y2: E_BOTTOM }, svg);
   svgEl("line", { class: "back", x1: B_X, y1: A_TOP, x2: B_X, y2: A_TOP + B_COUNT * A_PITCH }, svg);
+
+  // Driving lane below the block, then the garden. None of it is a stall.
+  svgEl("line", { class: "lane", x1: GARDEN_X + 6, y1: MAIN_BOTTOM + GARDEN_GAP / 2 + 2, x2: GARDEN_X + GARDEN_W - 6, y2: MAIN_BOTTOM + GARDEN_GAP / 2 + 2 }, svg);
+  const garden = svgEl("g", { class: "garden-area", "aria-hidden": "true" }, svg);
+  svgEl("rect", { class: "garden", x: GARDEN_X, y: GARDEN_TOP, width: GARDEN_W, height: GARDEN_H, rx: 8 }, garden);
+  const planted = [[0.07, 0.5, 7], [0.2, 0.34, 5], [0.31, 0.66, 4], [0.66, 0.66, 4], [0.79, 0.34, 5], [0.93, 0.5, 7]];
+  for (const [fx, fy, r] of planted) {
+    const cx = GARDEN_X + GARDEN_W * fx;
+    const cy = GARDEN_TOP + GARDEN_H * fy;
+    if (r >= 5) {
+      svgEl("circle", { class: "tree", cx, cy, r: r + 4 }, garden);
+      svgEl("circle", { class: "tree-hi", cx: cx - 2, cy: cy - 2.5, r: r * 0.5 }, garden);
+    } else {
+      svgEl("circle", { class: "bush", cx, cy, r: r + 1.5 }, garden);
+    }
+  }
+  svgEl("text", { class: "garden-label", x: GARDEN_X + GARDEN_W / 2, y: GARDEN_TOP + GARDEN_H / 2 }, garden).textContent = "GARDEN";
 
   for (const stall of stalls) {
     const group = svgEl("g", {
@@ -295,7 +335,7 @@ export function mountMap(host, { mode = "focus", selectedId = null, centerId = n
     node.textContent = letter;
   }
 
-  const bounds = { minX: -4, minY: 4, maxX: RIGHT + 28, maxY: Math.max(E_BOTTOM, MAIN_BOTTOM) + 18 };
+  const bounds = { minX: -4, minY: 4, maxX: RIGHT + 28, maxY: Math.max(E_BOTTOM, GARDEN_BOTTOM) + 18 };
   const view = { cx: 0, cy: 0, w: 160 };
   let spotLocked = Boolean(selected);
   const stage = host.parentElement;
@@ -307,6 +347,11 @@ export function mountMap(host, { mode = "focus", selectedId = null, centerId = n
     if (!width || !height) return;
     const aspect = width / height;
     const h = view.w / aspect;
+    // Keep the lot in frame: centre it when the view is bigger than the lot,
+    // otherwise keep the view centre inside the lot.
+    const clampAxis = (centre, size, lo, hi) => (size >= hi - lo ? (lo + hi) / 2 : Math.min(hi, Math.max(lo, centre)));
+    view.cx = clampAxis(view.cx, view.w, bounds.minX, bounds.maxX);
+    view.cy = clampAxis(view.cy, h, bounds.minY, bounds.maxY);
     svg.setAttribute("viewBox", `${view.cx - view.w / 2} ${view.cy - h / 2} ${view.w} ${h}`);
   };
 
