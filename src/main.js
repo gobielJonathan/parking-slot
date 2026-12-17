@@ -401,13 +401,55 @@ function render() {
   });
 }
 
+function mountOfflineChip() {
+  const chip = el("p", { class: "net-chip", role: "status", text: "Offline" });
+  const sync = () => { chip.hidden = navigator.onLine; };
+  sync();
+  window.addEventListener("online", sync);
+  window.addEventListener("offline", sync);
+  document.body.append(chip);
+}
+
+function showUpdate(registration) {
+  const worker = registration.waiting;
+  if (!worker || !navigator.serviceWorker.controller || document.querySelector(".update-toast")) return;
+  document.body.append(el("button", {
+    class: "update-toast",
+    type: "button",
+    text: "Update available, Reload",
+    onclick: () => {
+      const pending = registration.waiting || worker;
+      pending.addEventListener("statechange", () => {
+        if (pending.state === "activated") window.location.reload();
+      });
+      pending.postMessage({ type: "SKIP_WAITING" });
+    },
+  }));
+}
+
+function watchWorker(registration, worker) {
+  if (!worker) return;
+  const offer = () => {
+    if (worker.state === "installed") showUpdate(registration);
+  };
+  if (worker.state === "installed") offer();
+  else worker.addEventListener("statechange", offer);
+}
+
+function registerWorker() {
+  if (!("serviceWorker" in navigator) || !import.meta.env.PROD) return;
+  navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).then((registration) => {
+    watchWorker(registration, registration.waiting);
+    registration.addEventListener("updatefound", () => watchWorker(registration, registration.installing));
+  }).catch(() => undefined);
+}
+
 async function boot() {
   requestPersistentStorage();
+  mountOfflineChip();
+  registerWorker();
   state.spots = await loadSpots();
   render();
-  if ("serviceWorker" in navigator && import.meta.env.PROD) {
-    navigator.serviceWorker.register("/sw.js").catch(() => undefined);
-  }
 }
 
 boot();

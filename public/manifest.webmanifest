@@ -2,9 +2,11 @@
   "name": "Parked",
   "short_name": "Parked",
   "description": "Remember where you parked.",
+  "id": "/",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "orientation": "portrait",
   "background_color": "#121614",
   "theme_color": "#121614",
   "icons": [

@@ -1,3 +1,5 @@
 node_modules
 dist
-.DS_Store
+.pglite
+.next
+mockups/node_modules
